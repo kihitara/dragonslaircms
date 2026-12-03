@@ -6,9 +6,9 @@
 // inline script anywhere, so no nonce is needed, and no third-party script can
 // run. Frames may come from this site and from the embed list admins keep in
 // Settings, which is how a YouTube video in the "Embed / Code" block still
-// plays. It ships report-only for one release, so anything existing content
-// loads from elsewhere shows up in the /csp-report log before an enforced
-// policy breaks it; then CSP_ENFORCED goes true (localassets/legal-plan.md).
+// plays. It shipped report-only for one release, which turned up only Cloudflare
+// Web Analytics' injected beacon (now switched off); since then it is enforced.
+// Violations are still reported to /csp-report.
 // A response that already sets one of these headers keeps its own value, which
 // is how /media/ files carry their stricter sandboxing policy.
 
@@ -26,7 +26,7 @@ const SECURITY_HEADERS = {
 // and no other.
 const PRINT_ROUTE = /^\/admin\/(pages|articles)\/\d+\/print$/;
 
-export const CSP_ENFORCED = false;
+export const CSP_ENFORCED = true;
 
 // The sites the "Embed / Code" block may frame, until an admin changes the
 // list in Settings.

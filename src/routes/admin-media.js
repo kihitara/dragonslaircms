@@ -170,74 +170,17 @@ const MEDIA_STYLES = `<style>
 
 // Copy-URL affordance: readonly input + button; falls back to select() where
 // the clipboard API is unavailable (non-HTTPS dev).
-const COPY_SCRIPT = `<script>
-document.addEventListener('click', function (e) {
-  var btn = e.target.closest('[data-copy]');
-  if (!btn) return;
-  var input = btn.closest('.media-copy').querySelector('input');
-  input.focus(); input.select();
-  var done = function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 1500); };
-  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(input.value).then(done, done);
-  else { try { document.execCommand('copy'); } catch (err) {} done(); }
-});
-</script>`;
+const COPY_SCRIPT = `<script src="/js/admin-media-copy.js" defer></script>`;
 
 // Replace-in-place: the tile's "Replace" button opens a hidden file input;
 // picking a file asks for confirmation (it overwrites everywhere) then submits
 // the per-tile form to /admin/media/replace.
-const REPLACE_SCRIPT = `<script>
-document.addEventListener('click', function (e) {
-  var btn = e.target.closest('[data-replace-btn]');
-  if (!btn) return;
-  var input = btn.closest('.media-replace').querySelector('[data-replace-input]');
-  input.click();
-});
-document.addEventListener('change', function (e) {
-  var input = e.target.closest('[data-replace-input]');
-  if (!input || !input.files || !input.files.length) return;
-  var form = input.closest('form');
-  var name = input.files[0].name;
-  var msg = 'Replace this file with \\u201c' + name + '\\u201d? It overwrites the current file at the same URL, so every page using it updates to the new version. This can\\u2019t be undone.';
-  var go = function (yes) {
-    if (yes) { form.requestSubmit ? form.requestSubmit() : form.submit(); }
-    else { input.value = ''; }
-  };
-  if (window.confirmModal) {
-    window.confirmModal(msg, { okLabel: 'Replace', danger: true, title: 'Replace file' }).then(go);
-  } else {
-    go(window.confirm(msg));
-  }
-});
-</script>`;
+const REPLACE_SCRIPT = `<script src="/js/admin-media-replace.js" defer></script>`;
 
 // Downscale images before the library upload posts them — big phone photos
 // become a single web-sized WebP. Non-images (and browsers without the resizer)
 // fall through to the normal multipart submit. Progressive enhancement only.
-const UPLOAD_RESIZE_SCRIPT = `<script>
-document.addEventListener('submit', function (e) {
-  var form = e.target;
-  if (!form || !form.classList || !form.classList.contains('media-upload-form')) return;
-  if (!window.IMG_RESIZE) return;
-  var input = form.querySelector('input[type=file]');
-  var file = input && input.files && input.files[0];
-  if (!file || !window.IMG_RESIZE.isImage(file)) return; // non-image → normal upload
-  e.preventDefault();
-  var btn = form.querySelector('button[type=submit]');
-  if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = 'Processing…'; }
-  window.IMG_RESIZE.toVariants(file, { single: true }).then(function (res) {
-    var v = res.variants[res.variants.length - 1];
-    if (!v) throw new Error('resize failed');
-    var base = file.name.replace(/\\.[^.]+$/, '') || 'image';
-    var fd = new FormData(form);
-    fd.set('file', new File([v.blob], base + '.' + v.ext, { type: v.type }));
-    fd.append('json', '1');
-    return fetch(form.action, { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); });
-  }).then(function (d) {
-    if (d && d.ok) { window.location.assign('/admin/media'); }
-    else { window.alert((d && d.error) || 'Upload failed.'); if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label || 'Upload'; } }
-  }).catch(function () { window.alert('Upload failed.'); if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label || 'Upload'; } });
-}, true);
-</script>`;
+const UPLOAD_RESIZE_SCRIPT = `<script src="/js/admin-media-resize.js" defer></script>`;
 
 // <option> list for a folder select: Unfiled + every known folder.
 function folderOptions(folders, selected) {
@@ -316,7 +259,7 @@ async function libraryPage(env, user, url) {
       : `<form method="post" action="/admin/media/move" class="media-move">
           <input type="hidden" name="key" value="${escapeAttr(o.key)}">
           <input type="hidden" name="back" value="${escapeAttr(filter)}">
-          <select name="folder" onchange="this.form.submit()" title="Move to folder">${folderOptions(cfg.folders, folderOf(o.key))}</select>
+          <select name="folder" data-autosubmit title="Move to folder">${folderOptions(cfg.folders, folderOf(o.key))}</select>
         </form>`;
     const ext = extOf(o.key);
     const replaceHtml = `<form method="post" action="/admin/media/replace" enctype="multipart/form-data" class="media-replace">
@@ -338,7 +281,7 @@ async function libraryPage(env, user, url) {
         <div class="media-name">${escapeHtml(o.key)}</div>
         ${moveHtml}
         <div class="media-copy">
-          <input type="text" readonly value="${escapeAttr(fileUrl)}" onclick="this.select()">
+          <input type="text" readonly value="${escapeAttr(fileUrl)}" data-select-on-click>
           <button class="btn btn-secondary btn-small" type="button" data-copy>Copy</button>
         </div>
         <div class="media-foot">

@@ -314,7 +314,7 @@ export const BLOCK_MANIFEST = {
     label: 'Embed / Code',
     fields: [
       { key: 'intro', label: 'Intro (optional)', type: 'richtext' },
-      { key: 'embedCode', label: 'Embed code — paste an iframe / form / script (leave blank if using a file URL)', type: 'textarea' },
+      { key: 'embedCode', label: 'Embed code — paste the <iframe> a site gives you to embed, from a site on the list in Settings (YouTube and Vimeo to start with). Scripts are not run. Leave blank if using a file URL.', type: 'textarea' },
       { key: 'fileUrl', label: 'Or a file (HTML or PDF) to show inline — paste a URL', type: 'media' },
       { key: 'title', label: 'Accessible title (for screen readers)', type: 'text' },
       { key: 'height', label: 'Height (always full width)', type: 'select', options: [

@@ -21,8 +21,9 @@ A self-contained CMS on Cloudflare Workers: one Worker serves the public site an
 - **Publish control** — draft / published / modified states, revert, and **unpublish (take offline)** that returns a live item to draft without deleting it.
 - **Branding** — design tokens (light + dark), surface palette designer, font uploads, logo/favicon, navigation/footer editors, and global settings (site title, canonical URL, email sender, SEO). The whole site re-themes from the admin — no code edits.
 - **Community** — moderated comments (anonymous or reader accounts) with staff replies, corrections on articles *and* pages, blog subscription emails.
-- **Readers** — front-end-only role: self-registration (admin-toggleable) with email verification + approval, dashboard, subscriptions, notification prefs.
+- **Readers** — front-end-only role: self-registration (admin-toggleable) with email verification + approval, dashboard, subscriptions, notification prefs. Readers can download everything held about them (JSON, plus their comments as CSV) and delete their own account from Settings; their comments stay on the articles without their name.
 - **Users** — admin / publisher / editor roles, activity log, login rate limiting.
+- **Privacy and security** — a scheduled clean-up deletes IP addresses once their limit has passed (within the hour), expired sessions and sign-in links, and reader sign-ups never confirmed within seven days. Session ids and sign-in links are stored only as hashes, uploaded pictures lose their location and camera details, and the logs hold no email addresses. A Content Security Policy allows scripts from the site alone; the Embed block can frame only the sites listed in **Admin → Settings** (YouTube and Vimeo to start with), so pasted scripts never run.
 
 ## Requirements
 
@@ -138,6 +139,9 @@ schema.sql              D1 schema (apply with db:schema*; migrations noted in-fi
 scripts/setup.js        Guided one-command deploy (npm run setup)
 scripts/seed-admin.js   CLI first-admin seeder (alternative to /admin/setup)
 src/index.js            Worker entry — route pipeline, /theme.css, env resolver
+src/maintenance.js      Scheduled job: publish scheduled articles, delete what isn't kept
+src/csp.js              Security headers, the Content Security Policy, /csp-report
+src/readers.js          Reader teardown (every delete), the reader data export
 src/routes/admin.js     Admin auth gate, first-run setup, section dispatcher
 src/routes/admin-*.js   One module per admin section
 src/routes/public-*.js  Public renderers (pages, articles, people)

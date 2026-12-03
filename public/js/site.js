@@ -103,3 +103,27 @@
     });
   });
 })();
+
+// Behaviour that used to be inline event handlers, attached here so the
+// Content Security Policy can forbid inline script.
+//   data-nav-select       a select whose value is a URL to go to
+//   data-autosubmit       a select that submits its form when changed
+//   data-select-on-click  a read-only field that selects its text when clicked
+//   data-confirm-submit   a form that asks before it submits; the value is the question
+(function () {
+  document.addEventListener('change', function (e) {
+    var el = e.target;
+    if (el.matches('select[data-nav-select]')) window.location = el.value;
+    else if (el.matches('select[data-autosubmit]') && el.form) {
+      if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.submit();
+    }
+  });
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-select-on-click]');
+    if (el && el.select) el.select();
+  });
+  document.addEventListener('submit', function (e) {
+    var form = e.target.closest('form[data-confirm-submit]');
+    if (form && !window.confirm(form.getAttribute('data-confirm-submit'))) e.preventDefault();
+  });
+})();

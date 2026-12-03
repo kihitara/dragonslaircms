@@ -5,7 +5,7 @@
 import { roleAtLeast } from '../auth.js';
 import { logActivity, saveRevision, getRevisions, getRevision, getSiteSettings, getSiteConfig } from '../db.js';
 import { SURFACE_KEYS } from '../tokens.js';
-import { adminPage, escapeHtml, escapeAttr, redirect, html } from '../templates/base.js';
+import { adminPage, escapeHtml, escapeAttr, redirect, html, jsonScript, PAGE_DATA_SCRIPT } from '../templates/base.js';
 import { getPageSize, currentPage, paginationControls } from '../pagination.js';
 import { BLOCK_MANIFEST, SURFACES } from '../blocks-manifest.js';
 import { MEDIA_PICKER_HEAD } from './admin-media.js';
@@ -71,16 +71,26 @@ function cleanSlug(s) {
 
 // Build a page record from the form. Status is NOT read here — it's driven by
 // the Save/Publish/Revert actions. Returns { ok, data } or { ok: false, error }.
+// Paths that the code serves itself, or will, so a page can't take them.
+// Pages are the last handler in the router, so a page with one of these slugs
+// would never be reached once the route exists. /terms and /privacy come with
+// the legal pages (src/legal.generated.js).
+export const RESERVED_PAGE_SLUGS = new Set(['terms', 'privacy']);
+
 function pageFromForm(form) {
   let blocks;
   try {
     blocks = JSON.parse(form.get('blocks') || '[]');
-    if (!Array.isArray(blocks)) return { ok: false, error: 'blocks must be a JSON array' };
-  } catch (e) {
-    return { ok: false, error: e.message };
+    if (!Array.isArray(blocks)) throw new Error('not an array');
+  } catch {
+    return { ok: false, error: "The page's blocks couldn't be read, so nothing was saved. Reload the page and try again." };
+  }
+  const slug = cleanSlug(form.get('slug'));
+  if (RESERVED_PAGE_SLUGS.has(slug)) {
+    return { ok: false, error: `The slug "${slug}" is kept for the site's own ${slug} page. Please choose another.` };
   }
   return { ok: true, data: {
-    slug: cleanSlug(form.get('slug')),
+    slug,
     title: String(form.get('title') || '').trim() || 'Untitled',
     blocks: JSON.stringify(blocks),
     meta_title: String(form.get('meta_title') || '').trim() || null,
@@ -142,7 +152,7 @@ const isUniqueError = (e) => /UNIQUE/i.test(String(e && e.message));
 
 async function createPage(request, env, user) {
   const parsed = pageFromForm(await request.formData());
-  if (!parsed.ok) return redirect('/admin/pages/new?err=' + encodeURIComponent('Blocks JSON invalid: ' + parsed.error));
+  if (!parsed.ok) return redirect('/admin/pages/new?err=' + encodeURIComponent(parsed.error));
   const d = parsed.data;
   let id;
   try {
@@ -164,7 +174,7 @@ async function savePageRoute(request, env, user, id) {
   const pg = await getPage(env.DB, id);
   if (!pg) return redirect('/admin/pages?err=' + encodeURIComponent('Page not found.'));
   const parsed = pageFromForm(await request.formData());
-  if (!parsed.ok) return redirect(`/admin/pages/${id}?err=` + encodeURIComponent('Blocks JSON invalid: ' + parsed.error));
+  if (!parsed.ok) return redirect(`/admin/pages/${id}?err=` + encodeURIComponent(parsed.error));
   let status;
   try {
     status = await persistPage(env.DB, id, parsed.data, 'save');
@@ -183,7 +193,7 @@ async function publishPage(request, env, user, id) {
   if (!pg) return redirect('/admin/pages?err=' + encodeURIComponent('Page not found.'));
   // Publish saves the submitted form first, so what you see is what goes live.
   const parsed = pageFromForm(await request.formData());
-  if (!parsed.ok) return redirect(`/admin/pages/${id}?err=` + encodeURIComponent('Blocks JSON invalid: ' + parsed.error));
+  if (!parsed.ok) return redirect(`/admin/pages/${id}?err=` + encodeURIComponent(parsed.error));
   try {
     await persistPage(env.DB, id, parsed.data, 'publish');
   } catch (e) {
@@ -459,8 +469,7 @@ async function pageForm(env, user, pg, url) {
   if (pg) { try { blocks = JSON.parse(pg.blocks || '[]'); } catch { blocks = []; } }
   if (!Array.isArray(blocks)) blocks = [];
   const v = (k) => (pg && pg[k] != null ? escapeAttr(pg[k]) : '');
-  // Escape "<" so block content can never close the injected <script> tag.
-  const forScript = (obj) => JSON.stringify(obj).replace(/</g, '\\u003c');
+  // Editor data goes out as JSON blocks (jsonScript), never as inline script.
   const manifest = await manifestFor(env);
   const correctionsOffSiteWide = ((await getSiteSettings(env.DB)).corrections_enabled ?? '1') === '0';
   const status = isNew ? 'draft' : (pg.status || 'draft');
@@ -582,11 +591,10 @@ async function pageForm(env, user, pg, url) {
         </div>
       </div>
     </form>
-    <script>
-      window.__BLOCK_MANIFEST = ${forScript(manifest)};
-      window.__SURFACES = ${forScript(SURFACES.concat(await customSurfaceOptions(env)))};
-      window.__BLOCKS = ${forScript(blocks)};
-    </script>
+    ${jsonScript('__BLOCK_MANIFEST', manifest)}
+    ${jsonScript('__SURFACES', SURFACES.concat(await customSurfaceOptions(env)))}
+    ${jsonScript('__BLOCKS', blocks)}
+    ${PAGE_DATA_SCRIPT}
     <script src="/js/page-editor.js"></script>`;
 
   return html(adminPage({

@@ -3,7 +3,7 @@
 // Reader pages render with the public site chrome (sitePage + loadChrome).
 
 import {
-  hashPassword, verifyPassword, burnTime, passwordError, PASSWORD_MIN, PASSWORD_MAX,
+  hashPassword, verifyPassword, burnTime, passwordError, PASSWORD_MIN, PASSWORD_MAX, sha256Hex,
   createReaderSession, getReaderSession, destroyReaderSession, clearReaderSessionCookie,
   destroyReaderSessionsStmt,
   clientIp, isLockedOut, recordLoginFailure, clearLoginFailures,
@@ -14,6 +14,9 @@ import { sitePage, escapeHtml, escapeAttr, formatDate, redirect, html } from '..
 import { sendTemplatedEmail, notifyAdmins, getSiteName, emailEnabled } from '../email.js';
 import { articlePath } from '../community.js';
 import { sanitizeCommentHtml, commentToText } from '../sanitize.js';
+import { deleteReaderAccount, readerDeletionCounts, readerExport, readerExportCsv } from '../readers.js';
+import { logActivity } from '../db.js';
+import { publicOrigin } from '../site-url.js';
 
 const CSS_LINK = '<link rel="stylesheet" href="/css/community.css">';
 // Reduced rich-text editor assets (used on the edit-comment screen).
@@ -22,7 +25,9 @@ const EDITOR_HEAD = '<link rel="stylesheet" href="/css/wysiwyg.css"><script src=
 // Reader activity trail (reader_activity_log), surfaced per account in the
 // admin. Mirrors logActivity(): recording must never break the request it
 // decorates, and details stay short and human-readable — never passwords or
-// comment bodies. Also imported by api.js for the community endpoints.
+// comment bodies or email addresses. The row already belongs to the reader,
+// so the detail never needs to say who. Also imported by api.js for the
+// community endpoints.
 export async function logReaderActivity(DB, readerId, action, detail = null) {
   if (!readerId) return;
   try {
@@ -84,6 +89,18 @@ export async function handleReader(request, env, url) {
     case '/reader/settings/notifications':
       if (request.method === 'POST') return saveNotifications(request, env);
       return redirect('/reader/settings');
+    case '/reader/settings/export.json':
+    case '/reader/settings/export.csv':
+      return exportData(request, env, url, path.endsWith('.csv') ? 'csv' : 'json');
+    case '/reader/settings/delete':
+      return deleteAccount(request, env, url);
+    case '/reader/deleted':
+      return readerPage(request, env, url, {
+        title: 'Account deleted',
+        content: narrow(`<h1>Your account has been deleted</h1>
+          <p>Your account, email address, password, blog subscription and email settings are gone, and you have been signed out. Any comments you left stay on the articles, without your name.</p>
+          <p><a class="btn btn-secondary" href="/">Back to the site</a></p>`),
+      });
     default:
       return null;
   }
@@ -190,12 +207,12 @@ async function register(request, env, url) {
   const siteUrl = env.SITE_URL || ''; // always set when emailOn: mail needs a site URL
 
   if (emailOn) {
-    const { token, expires } = generateVerificationToken();
+    const { token, tokenHash, expires } = await generateVerificationToken();
     const inserted = await DB.prepare(
       `INSERT INTO reader_accounts (username, email, password_hash, status, email_verified, verification_token, verification_expires)
        VALUES (?, ?, ?, 'pending', 0, ?, ?)`
-    ).bind(username, email, passwordHash, token, expires).run();
-    await logReaderActivity(DB, inserted.meta?.last_row_id, 'registered', email);
+    ).bind(username, email, passwordHash, tokenHash, expires).run();
+    await logReaderActivity(DB, inserted.meta?.last_row_id, 'registered');
     await sendTemplatedEmail(env, 'verify_email', email, {
       site_name: siteName,
       username,
@@ -219,7 +236,7 @@ async function register(request, env, url) {
     `INSERT INTO reader_accounts (username, email, password_hash, status, email_verified, verification_token, verification_expires)
      VALUES (?, ?, ?, 'pending', 1, NULL, NULL)`
   ).bind(username, email, passwordHash).run();
-  await logReaderActivity(DB, inserted.meta?.last_row_id, 'registered', email);
+  await logReaderActivity(DB, inserted.meta?.last_row_id, 'registered');
   await notifyAdmins(env, 'notify_new_registration', 'admin_new_registration', {
     site_name: siteName,
     username,
@@ -254,9 +271,11 @@ async function verify(request, env, url) {
   const token = String(form.get('token') || '').trim();
   if (!token) return redirect('/reader/login?error=invalid_token');
 
+  // D1 holds only the token's hash.
+  const tokenHash = await sha256Hex(token);
   const reader = await DB.prepare(
     'SELECT id, username, email, status, verification_expires FROM reader_accounts WHERE verification_token = ?'
-  ).bind(token).first();
+  ).bind(tokenHash).first();
   if (!reader) return redirect('/reader/login?error=invalid_token');
   if (reader.verification_expires && new Date(reader.verification_expires) < new Date()) {
     return redirect('/reader/login?error=token_expired');
@@ -266,9 +285,9 @@ async function verify(request, env, url) {
   // can't both get through.
   const spent = await DB.prepare(
     'UPDATE reader_accounts SET email_verified = 1, verification_token = NULL, verification_expires = NULL WHERE id = ? AND verification_token = ?'
-  ).bind(reader.id, token).run();
+  ).bind(reader.id, tokenHash).run();
   if (!spent.meta.changes) return redirect('/reader/login?error=invalid_token');
-  await logReaderActivity(DB, reader.id, 'verified email', reader.email);
+  await logReaderActivity(DB, reader.id, 'confirmed email address');
 
   const siteName = await getSiteName(env);
   const siteUrl = env.SITE_URL || '';
@@ -422,9 +441,9 @@ async function forgot(request, env, url) {
     const reader = await DB.prepare('SELECT * FROM reader_accounts WHERE email = ?').bind(email).first();
     // Only approved accounts can reset — pending/rejected have no usable login.
     if (reader && reader.status === 'approved' && reader.email_verified) {
-      const { token, expires } = generateResetToken();
+      const { token, tokenHash, expires } = await generateResetToken();
       await DB.prepare('UPDATE reader_accounts SET reset_token = ?, reset_expires = ? WHERE id = ?')
-        .bind(token, expires, reader.id).run();
+        .bind(tokenHash, expires, reader.id).run();
       await sendTemplatedEmail(env, 'reset_password', reader.email, {
         site_name: await getSiteName(env),
         name: reader.username,
@@ -443,7 +462,8 @@ async function forgot(request, env, url) {
 
 async function readerByResetToken(DB, token) {
   if (!token) return null;
-  const reader = await DB.prepare('SELECT * FROM reader_accounts WHERE reset_token = ?').bind(token).first();
+  // D1 holds only the token's hash.
+  const reader = await DB.prepare('SELECT * FROM reader_accounts WHERE reset_token = ?').bind(await sha256Hex(token)).first();
   if (!reader || reader.status !== 'approved') return null;
   if (!reader.reset_expires || new Date(reader.reset_expires) < new Date()) return null;
   return reader;
@@ -541,7 +561,7 @@ async function dashboard(request, env, url) {
     return escapeHtml(text.length > 120 ? text.slice(0, 120) + '…' : text);
   };
   const deleteBtn = (action, what) =>
-    `<form method="post" action="${escapeAttr(action)}" style="display:inline" onsubmit="return confirm('Delete this ${what}? This cannot be undone.')">
+    `<form method="post" action="${escapeAttr(action)}" style="display:inline" data-confirm-submit="${escapeAttr(`Delete this ${what}? This cannot be undone.`)}">
        <button class="btn btn-secondary btn-small" type="submit">Delete</button></form>`;
 
   const commentsHtml = comments.length
@@ -655,6 +675,17 @@ async function settings(request, env, url) {
           <input type="password" id="confirm_password" name="confirm_password" required autocomplete="new-password"></div>
         <button class="btn btn-small" type="submit">Change password</button>
       </form>
+
+      <hr>
+      <h2 id="your-data">Your data</h2>
+      <p>Download a copy of everything this site holds about your account: your details, your blog subscription and email settings, every comment and reply you have left, and your account's log.</p>
+      <p><a class="btn btn-secondary btn-small" href="/reader/settings/export.json" download>Download everything (JSON)</a>
+        <a class="btn btn-secondary btn-small" href="/reader/settings/export.csv" download>Download your comments (CSV)</a></p>
+
+      <hr>
+      <h2>Delete your account</h2>
+      <p>Your account, email address, password, blog subscription and email settings go for good. Your comments stay on the articles, without your name. You may want to <a href="#your-data">download your data</a> first.</p>
+      <p><a class="btn btn-danger btn-small" href="/reader/settings/delete">Delete my account…</a></p>
     </div></div></section>`;
 
   return readerPage(request, env, url, { title: 'Settings', content });
@@ -809,3 +840,83 @@ async function deleteOwnReply(request, env, replyId) {
   if (reply) await logReaderActivity(DB, reader.id, 'deleted reply', reply.title);
   return redirect('/reader/dashboard?deleted=1');
 }
+
+// ── Your data and deleting your account ──────────────────────────────────────
+
+// The export: everything as JSON, or the comments and replies as CSV. Never
+// cached anywhere, and always downloaded as a file.
+async function exportData(request, env, url, kind) {
+  const DB = env.DB;
+  const reader = await getReaderSession(request, DB, env.READER_SESSION_SECRET);
+  if (!reader) return redirect('/reader/login');
+  const data = await readerExport(DB, reader.id, { origin: publicOrigin(env, url), prefs: await getPrefs(DB, reader.id) });
+  const name = `${String(reader.username).replace(/[^A-Za-z0-9._-]+/g, '-') || 'reader'}-data.${kind}`;
+  const body = kind === 'csv' ? readerExportCsv(data) : JSON.stringify(data, null, 2);
+  return new Response(body, {
+    headers: {
+      'Content-Type': kind === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${name}"`,
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+function deleteFormHtml({ reader, counts, error = '' }) {
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const stays = counts.comments || counts.replies
+    ? `<li>Your ${plural(counts.comments, 'comment', 'comments')} and ${plural(counts.replies, 'reply', 'replies')} stay on the articles, shown without your name. If you would rather they went too, delete them from <a href="/reader/dashboard">your dashboard</a> first.</li>`
+    : '<li>You have no comments or replies, so nothing of yours stays on the site.</li>';
+  return `
+    <h1>Delete your account</h1>
+    ${error ? `<div class="notice notice-error" role="alert">${escapeHtml(error)}</div>` : ''}
+    <p>This can't be undone. You may want to <a href="/reader/settings#your-data">download your data</a> first.</p>
+    <h2>What goes</h2>
+    <ul>
+      <li>Your account, email address and password</li>
+      <li>${counts.subscribed ? 'Your blog subscription' : 'Your blog subscription, if you had one'}</li>
+      <li>Your email settings and your account's log</li>
+      <li>Your username, <strong>${escapeHtml(reader.username)}</strong>, which becomes free for somebody else to use</li>
+    </ul>
+    <h2>What stays</h2>
+    <ul>${stays}</ul>
+    <form method="post" action="/reader/settings/delete">
+      <div class="field"><label for="current_password">Your current password</label>
+        <input type="password" id="current_password" name="current_password" required autocomplete="current-password"></div>
+      <div class="field"><label for="confirm_username">Type your username, <strong>${escapeHtml(reader.username)}</strong>, to confirm</label>
+        <input type="text" id="confirm_username" name="confirm_username" required autocomplete="off" spellcheck="false"></div>
+      <button class="btn btn-danger" type="submit">Delete my account</button>
+      <a class="btn btn-secondary" href="/reader/settings">Cancel</a>
+    </form>`;
+}
+
+// Deleting your own account: a page of its own, so it works without script.
+// It needs the current password (a wrong one costs a strike on the sign-in
+// limiter) and the username typed out. It runs the same teardown as an
+// admin's delete, signs the reader out, and lands on a page that says so.
+async function deleteAccount(request, env, url) {
+  const DB = env.DB;
+  const reader = await getReaderSession(request, DB, env.READER_SESSION_SECRET);
+  if (!reader) return redirect('/reader/login');
+  const counts = await readerDeletionCounts(DB, reader.id);
+  const page = (error = '', status = 200) => readerPage(request, env, url, {
+    title: 'Delete your account', status, content: narrow(deleteFormHtml({ reader, counts, error })),
+  });
+  if (request.method !== 'POST') return page();
+
+  const ip = clientIp(request);
+  if (await isLockedOut(DB, ip)) return page('Too many wrong passwords. Try again in 15 minutes.', 429);
+  const form = await request.formData();
+  const row = await DB.prepare('SELECT password_hash FROM reader_accounts WHERE id = ?').bind(reader.id).first();
+  if (!row || !(await verifyPassword(String(form.get('current_password') || ''), row.password_hash))) {
+    await recordLoginFailure(DB, ip);
+    return page('That password was not right, so nothing was deleted.', 422);
+  }
+  if (String(form.get('confirm_username') || '').trim() !== reader.username) {
+    return page('The username you typed does not match, so nothing was deleted.', 422);
+  }
+
+  await deleteReaderAccount(DB, reader.id);
+  await logActivity(DB, { id: null, name: reader.username }, 'deleted their own account', 'reader', reader.username);
+  return redirect('/reader/deleted', { 'Set-Cookie': clearReaderSessionCookie() });
+}
+

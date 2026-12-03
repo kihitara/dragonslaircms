@@ -10,6 +10,7 @@ import { getPageSize, currentPage, paginationControls } from '../pagination.js';
 import { sendTemplatedEmail, getSiteName, emailEnabled } from '../email.js';
 import { hashPassword, passwordError, roleAtLeast, destroyReaderSessionsStmt } from '../auth.js';
 import { logReaderActivity } from './reader.js';
+import { deleteReaderAccount } from '../readers.js';
 
 export async function handleReaders(request, env, url, user) {
   // Readers are accounts, and only admins manage accounts. Anybody below gets
@@ -221,9 +222,9 @@ async function readerAction(env, id, action, user) {
   if (!reader) return redirect('/admin/readers');
 
   if (action === 'delete') {
-    // Sessions, subscription, and preferences cascade; comments keep their
-    // body with reader_account_id set NULL.
-    await DB.prepare('DELETE FROM reader_accounts WHERE id = ?').bind(id).run();
+    // The same teardown a reader's own delete uses: comments stay without a
+    // name; sessions, subscription, preferences and the account log go.
+    await deleteReaderAccount(DB, id);
     await logActivity(DB, user, 'deleted', 'reader', reader.username);
     return redirect('/admin/readers');
   }

@@ -17,22 +17,7 @@ import { publicOrigin } from '../site-url.js';
 // Opens what the stripped scripts would have opened, waits for webfonts so the
 // PDF isn't printed with fallback faces, then prints. Works both in the hidden
 // iframe the editor uses and in a tab opened directly.
-const PRINT_SCRIPT = `<script>
-(function () {
-  function go() { try { window.focus(); window.print(); } catch (e) {} }
-  function ready() {
-    try {
-      document.querySelectorAll('details').forEach(function (d) { d.open = true; });
-    } catch (e) {}
-    try {
-      if (document.fonts && document.fonts.ready) { document.fonts.ready.then(go, go); return; }
-    } catch (e) {}
-    go();
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready);
-  else ready();
-})();
-</script>`;
+const PRINT_SCRIPT = `<script src="/js/print-on-load.js" defer></script>`;
 
 const mdResponse = (md, filename) => new Response(md, {
   headers: {

@@ -17,6 +17,7 @@ import { adminPage, escapeHtml, escapeAttr, redirect, html } from '../templates/
 import { getPageSize, currentPage, paginationControls } from '../pagination.js';
 import { makeMediaKey } from './media.js';
 import { sniffType, uploadError, nameWithSniffedExt, MAX_UPLOAD_REQUEST } from '../sniff.js';
+import { stripMetadata } from '../strip.js';
 import { MEDIA_PICKER_HEAD } from './admin-media.js';
 import { CONFIRM_MODAL_HEAD } from '../templates/confirm-modal.js';
 
@@ -255,10 +256,12 @@ async function save(request, env, user, existing) {
     if (!env.MEDIA) return redirect(backTo + '?err=' + encodeURIComponent('No media bucket is configured — paste a URL instead.'));
     // The type comes from the photo's own bytes, never its name or the
     // browser's say-so, and only images are accepted.
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const sniffed = sniffType(bytes);
-    const problem = uploadError(sniffed, bytes.length, { purpose: 'photo', isAdmin: false });
+    const raw = new Uint8Array(await file.arrayBuffer());
+    const sniffed = sniffType(raw);
+    const problem = uploadError(sniffed, raw.length, { purpose: 'photo', isAdmin: false });
     if (problem) return redirect(backTo + '?err=' + encodeURIComponent(problem));
+    // Location and camera details come off before the photo is stored.
+    const { bytes } = stripMetadata(raw, sniffed.type);
     const key = makeMediaKey('people', nameWithSniffedExt(file.name, sniffed));
     await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: sniffed.type } });
     await logActivity(DB, user, 'uploaded', 'media', key);

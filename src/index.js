@@ -9,7 +9,7 @@ import { handleReader } from './routes/reader.js';
 import { handleMediaFile } from './routes/media.js';
 import { handleDiscovery } from './routes/discovery.js';
 import { handlePublicArticles } from './routes/public-articles.js';
-import { publishScheduledArticles } from './routes/admin-articles.js';
+import { runMaintenance } from './maintenance.js';
 import { handlePublicPeople } from './routes/public-people.js';
 import { handlePublicPage } from './routes/public-pages.js';
 import { handleSearch } from './routes/search.js';
@@ -18,30 +18,34 @@ import { getThemeTokens, getSiteConfig, getSiteSettings } from './db.js';
 import { loadChrome } from './site.js';
 import { resolveSessionSecrets } from './secrets.js';
 import { siteUrlError, normaliseSiteUrl } from './site-url.js';
-import { withSecurityHeaders, crossSiteRequest } from './csp.js';
+import { withSecurityHeaders, crossSiteRequest, handleCspReport, parseEmbedHosts, DEFAULT_EMBED_HOSTS } from './csp.js';
 import { serverError } from './errors.js';
 import { sitePage, escapeHtml, html } from './templates/base.js';
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    return withSecurityHeaders(await route(request, env, url), url);
+    const state = {}; // route() leaves the resolved env here, for the embed list
+    const res = await route(request, env, url, state);
+    return withSecurityHeaders(res, url, state.renv?.EMBED_HOSTS ?? DEFAULT_EMBED_HOSTS);
   },
 
-  // Cron Trigger (see triggers.crons in wrangler.jsonc): publish any articles
-  // whose scheduled time has passed. Free-plan compatible.
+  // Cron Trigger (see triggers.crons in wrangler.jsonc): publishes scheduled
+  // articles and clears out what isn't kept (src/maintenance.js), for the time
+  // the run was meant for. Free-plan compatible.
   async scheduled(event, env, ctx) {
     ctx.waitUntil(
       resolveEnv(env)
-        .then((renv) => publishScheduledArticles(renv))
-        .then((n) => { if (n) console.log('[schedule] published', n, 'article(s)'); })
-        .catch((err) => console.error('[schedule] run failed:', err?.stack || err))
+        .then((renv) => runMaintenance(renv, new Date(event.scheduledTime)))
+        .catch((err) => console.error('[maintenance] run failed:', err?.stack || err))
     );
   },
 };
 
-async function route(request, env, url) {
+async function route(request, env, url, state = {}) {
   const path = url.pathname;
+
+  if (path === '/csp-report' && request.method === 'POST') return handleCspReport(request);
 
   // Anything that can change state must come from a page on this site, and
   // is refused before any handler runs.
@@ -62,6 +66,7 @@ async function route(request, env, url) {
     // the effective values, so the wrangler.jsonc vars become fallbacks
     // rather than the only source.
     const renv = await resolveEnv(env);
+    state.renv = renv;
 
     if (path === '/admin' || path.startsWith('/admin/')) {
       return await handleAdmin(request, renv, url);
@@ -100,7 +105,9 @@ async function resolveEnv(env) {
   const siteUrl = siteUrlError(candidate) ? '' : candidate;
   const emailFrom = (s.email_from || '').trim() || env.SITE_EMAIL_FROM;
   const secrets = await resolveSessionSecrets(env);
-  return { ...env, ...secrets, SITE_URL: siteUrl, SITE_EMAIL_FROM: emailFrom };
+  // The sites the "Embed / Code" block may frame, for the CSP's frame-src.
+  const embedHosts = parseEmbedHosts(s.embed_hosts) ?? DEFAULT_EMBED_HOSTS;
+  return { ...env, ...secrets, SITE_URL: siteUrl, SITE_EMAIL_FROM: emailFrom, EMBED_HOSTS: embedHosts };
 }
 
 async function themeCss(env) {

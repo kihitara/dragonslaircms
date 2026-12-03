@@ -472,111 +472,14 @@ const RENDERERS = {
 // Tab-switching island — appended once when the page has a tabs block. Buttons
 // carry the GLOBAL tab index in data-tab; panels in data-tab-panel, so pairing
 // is by value (grouped mode reorders the buttons).
-const TABS_SCRIPT = `<script>
-document.querySelectorAll('[data-tabs]').forEach(function (root) {
-  var tabs = Array.prototype.slice.call(root.querySelectorAll('[data-tab]'));
-  var panels = Array.prototype.slice.call(root.querySelectorAll('[data-tab-panel]'));
-  if (!tabs.length) return;
-  var toggles = Array.prototype.slice.call(root.querySelectorAll('[data-group-toggle]'));
-  var gpanels = Array.prototype.slice.call(root.querySelectorAll('[data-group-panel]'));
-  function openGroup(gi) {
-    toggles.forEach(function (b, j) { b.setAttribute('aria-expanded', j === gi ? 'true' : 'false'); });
-    gpanels.forEach(function (p, j) { p.hidden = j !== gi; });
-  }
-  function activate(idx, focus) {
-    var key = String(idx);
-    tabs.forEach(function (t) {
-      var on = t.getAttribute('data-tab') === key;
-      t.setAttribute('aria-selected', on ? 'true' : 'false');
-      t.tabIndex = on ? 0 : -1;
-      if (on && focus) t.focus();
-      if (on) { var g = t.closest('[data-group]'); if (g) openGroup(Number(g.getAttribute('data-group'))); }
-    });
-    panels.forEach(function (p) { p.hidden = p.getAttribute('data-tab-panel') !== key; });
-  }
-  toggles.forEach(function (btn, gi) {
-    btn.addEventListener('click', function () {
-      openGroup(gi);
-      var first = gpanels[gi] && gpanels[gi].querySelector('[data-tab]');
-      if (first) activate(Number(first.getAttribute('data-tab')));
-    });
-  });
-  tabs.forEach(function (tab) {
-    tab.setAttribute('role', 'tab');
-    tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
-    tab.addEventListener('click', function () { activate(Number(tab.getAttribute('data-tab'))); });
-    tab.addEventListener('keydown', function (e) {
-      var pos = tabs.indexOf(tab), n = tabs.length, to = null;
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') to = (pos + 1) % n;
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') to = (pos - 1 + n) % n;
-      else if (e.key === 'Home') to = 0;
-      else if (e.key === 'End') to = n - 1;
-      if (to !== null) { e.preventDefault(); activate(Number(tabs[to].getAttribute('data-tab')), true); }
-    });
-  });
-});
-</script>
+const TABS_SCRIPT = `<script src="/js/tabs.js" defer></script>
 <noscript><style>[data-tablist]{display:none}[data-tab-panel][hidden]{display:block}</style></noscript>`;
 
 // Gallery island — appended once when the page has a gallery block. Wires the
 // carousel prev/next scroll and a shared lightbox (open on item click, prev/
 // next, Esc, arrows, backdrop/close). Items are links, so no-JS clicks still
 // open the file. Caption HTML is authored by trusted CMS users (rendered raw).
-export const GALLERY_SCRIPT = `<script>
-(function () {
-  var galleries = document.querySelectorAll('[data-gallery]');
-  if (!galleries.length) return;
-  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-
-  var lb = document.createElement('div');
-  lb.className = 'gal-lightbox'; lb.hidden = true;
-  lb.innerHTML = '<div class="gal-lb-backdrop" data-gal-close></div>'
-    + '<button type="button" class="gal-lb-close" data-gal-close aria-label="Close">×</button>'
-    + '<button type="button" class="gal-lb-nav gal-lb-prev" aria-label="Previous">‹</button>'
-    + '<div class="gal-lb-stage" data-gal-stage role="dialog" aria-modal="true" aria-label="Media viewer"></div>'
-    + '<button type="button" class="gal-lb-nav gal-lb-next" aria-label="Next">›</button>';
-  document.body.appendChild(lb);
-  var stage = lb.querySelector('[data-gal-stage]');
-  var group = null, idx = 0, lastFocus = null;
-
-  function draw() {
-    var it = group[idx];
-    var media = it.getAttribute('data-media');
-    var src = it.getAttribute('data-src');
-    var cover = it.getAttribute('data-cover');
-    var alt = it.getAttribute('data-alt') || '';
-    var capEl = it.querySelector('.gal-cap');
-    var html = media === 'video'
-      ? '<video class="gal-lb-media" src="' + esc(src) + '"' + (cover ? ' poster="' + esc(cover) + '"' : '') + ' controls autoplay playsinline></video>'
-      : '<img class="gal-lb-media" src="' + esc(src) + '" alt="' + esc(alt) + '">';
-    if (capEl) html += '<div class="gal-lb-cap rich">' + capEl.innerHTML + '</div>';
-    stage.innerHTML = html;
-  }
-  function open(items, i) { group = items; idx = i; lastFocus = document.activeElement; draw(); lb.hidden = false; document.body.style.overflow = 'hidden'; lb.querySelector('.gal-lb-close').focus(); }
-  function close() { lb.hidden = true; stage.innerHTML = ''; document.body.style.overflow = ''; group = null; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
-  function step(d) { if (!group) return; idx = (idx + d + group.length) % group.length; draw(); }
-
-  lb.querySelectorAll('[data-gal-close]').forEach(function (b) { b.addEventListener('click', close); });
-  lb.querySelector('.gal-lb-prev').addEventListener('click', function () { step(-1); });
-  lb.querySelector('.gal-lb-next').addEventListener('click', function () { step(1); });
-  document.addEventListener('keydown', function (e) {
-    if (lb.hidden) return;
-    if (e.key === 'Escape') close();
-    else if (e.key === 'ArrowLeft') step(-1);
-    else if (e.key === 'ArrowRight') step(1);
-  });
-
-  galleries.forEach(function (g) {
-    var items = Array.prototype.slice.call(g.querySelectorAll('[data-gal-item]'));
-    items.forEach(function (it, i) { it.addEventListener('click', function (e) { e.preventDefault(); open(items, i); }); });
-    var track = g.querySelector('[data-gal-track]');
-    function scrollByItem(d) { var first = track.querySelector('[data-gal-item]'); var w = first ? first.getBoundingClientRect().width + 16 : track.clientWidth * 0.8; track.scrollBy({ left: d * w, behavior: 'smooth' }); }
-    var prev = g.querySelector('.gal-prev'), next = g.querySelector('.gal-next');
-    if (prev) prev.addEventListener('click', function () { scrollByItem(-1); });
-    if (next) next.addEventListener('click', function () { scrollByItem(1); });
-  });
-})();
-</script>`;
+export const GALLERY_SCRIPT = `<script src="/js/gallery.js" defer></script>`;
 
 // ── Entry point ──────────────────────────────────────────────────────────────
 // blocks: parsed [{ type, props }] array. ctx.title (optional) provides a

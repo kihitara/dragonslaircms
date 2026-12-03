@@ -246,7 +246,7 @@ async function create(request, env, user) {
   await DB.prepare(
     'INSERT INTO users (email, name, role, password_hash, active) VALUES (?, ?, ?, ?, ?)'
   ).bind(data.email, data.name, data.role, await hashPassword(password), data.active).run();
-  await logActivity(DB, user, 'created', 'user', `${data.name} (${data.email})`);
+  await logActivity(DB, user, 'created', 'user', data.name);
   return redirect('/admin/users?ok=' + encodeURIComponent(`User “${data.name}” created.`));
 }
 
@@ -300,7 +300,7 @@ async function update(request, env, user, target) {
     ops.push(destroyUserSessionsStmt(DB, target.id, isSelf ? user.sessionId : null));
   }
   await DB.batch(ops);
-  await logActivity(DB, user, 'updated', 'user', `${data.name} (${data.email})`);
+  await logActivity(DB, user, 'updated', 'user', data.name);
   return redirect('/admin/users?ok=' + encodeURIComponent(`User “${data.name}” saved.`));
 }
 
@@ -313,6 +313,6 @@ async function remove(env, user, id) {
     return redirect('/admin/users?err=' + encodeURIComponent('This is the only active admin — promote another admin first.'));
   }
   await DB.prepare('DELETE FROM users WHERE id = ?').bind(id).run(); // sessions cascade
-  await logActivity(DB, user, 'deleted', 'user', `${target.name} (${target.email})`);
+  await logActivity(DB, user, 'deleted', 'user', target.name);
   return redirect('/admin/users?ok=' + encodeURIComponent('User deleted.'));
 }

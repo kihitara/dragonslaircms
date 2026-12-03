@@ -5,6 +5,8 @@
 // Returns { type, ext, kind } where kind is image | video | pdf | svg | html |
 // heic | other. Full signatures, not first-byte guesses.
 
+import { stripMetadata } from './strip.js';
+
 const ascii = (b, start, end) => String.fromCharCode(...b.subarray(start, end));
 const startsWith = (b, sig, at = 0) => sig.every((v, i) => b[at + i] === v);
 
@@ -98,10 +100,13 @@ export async function readUpload(request, { purpose, isAdmin, field = 'file' }) 
   const file = form.get(field);
   if (!file || typeof file === 'string' || !file.size) return { error: 'Choose a file to upload.', status: 400, form };
   if (file.size > MAX_UPLOAD_REQUEST) return { error: 'That file is too large.', status: 413, form };
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const sniffed = sniffType(bytes);
-  const error = uploadError(sniffed, bytes.length, { purpose, isAdmin });
+  const raw = new Uint8Array(await file.arrayBuffer());
+  const sniffed = sniffType(raw);
+  const error = uploadError(sniffed, raw.length, { purpose, isAdmin });
   if (error) return { error, status: 415, form };
+  // Location, camera and other hidden details come off a picture before it is
+  // stored (src/strip.js). Anything that isn't a JPEG, PNG or WebP is unchanged.
+  const { bytes } = stripMetadata(raw, sniffed.type);
   return { file, bytes, sniffed, form };
 }
 

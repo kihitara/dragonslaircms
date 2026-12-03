@@ -11,11 +11,12 @@
 
 import { roleAtLeast } from '../auth.js';
 import { siteUrlError, normaliseSiteUrl } from '../site-url.js';
+import { parseEmbedHosts, embedHostsError, DEFAULT_EMBED_HOSTS } from '../csp.js';
 import {
   getThemeTokens, setThemeToken, deleteThemeToken,
   getSiteConfig, setSiteConfig, getSiteSettings, setSiteSetting, logActivity,
 } from '../db.js';
-import { adminPage, escapeHtml, escapeAttr, redirect, html, isSafeUrl } from '../templates/base.js';
+import { adminPage, escapeHtml, escapeAttr, redirect, html, isSafeUrl, jsonScript, PAGE_DATA_SCRIPT } from '../templates/base.js';
 import {
   defaultTokens, tokensToCss, isValidTokenValue, isValidFontFace,
   SURFACE_KEYS, SURFACE_LABELS, SURFACE_ROLES, defaultSurfaces,
@@ -38,8 +39,6 @@ const TOKEN_NAME = /^[a-z0-9_-]+$/i;
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
 
 const slugify = (s) => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-// JSON destined for an inline <script> — escape < so '</script>' can't break out.
-const forScript = (obj) => JSON.stringify(obj).replace(/</g, '\\u003c');
 const backWith = (path, param, text) => `${path}?${param}=${encodeURIComponent(text)}`;
 
 function requirePublisher(env, user, path) {
@@ -251,7 +250,7 @@ async function deleteBrandingColor(request, env, user) {
 // Sample markup recoloured by each surface's --c-* variables in the preview.
 const PALETTE_SAMPLE = `
 <h3 class="ppb-h">Heading sample</h3>
-<p class="ppb-text">Body copy with a <a class="ppb-link" href="#" onclick="return false">link</a>, <span class="ppb-subtle">subtle text</span> and a <span class="ppb-feature">feature accent</span>.</p>
+<p class="ppb-text">Body copy with a <a class="ppb-link">link</a>, <span class="ppb-subtle">subtle text</span> and a <span class="ppb-feature">feature accent</span>.</p>
 <div class="ppb-grid">
   <div class="ppb-card"><div class="ppb-h">Feature card</div><p class="ppb-subtle">Short description.</p></div>
   <div class="ppb-card"><div class="ppb-stat">98%</div><div class="ppb-subtle">Stat label</div></div>
@@ -333,13 +332,12 @@ export async function handlePalette(request, env, url, user) {
         <button class="btn btn-small" type="submit">Add surface</button>
       </form>
     </div>
-    <script>
-      window.__CONFIG = ${forScript(config)};
-      window.__PALETTE_SURFACES = ${forScript(surfaces)};
-      window.__PALETTE_ROLES = ${forScript(SURFACE_ROLES)};
-      window.__PALETTE_TOKENS = ${forScript(paletteTokens)};
-      window.__PALETTE_SAMPLE = ${forScript(PALETTE_SAMPLE)};
-    </script>
+    ${jsonScript('__CONFIG', config)}
+    ${jsonScript('__PALETTE_SURFACES', surfaces)}
+    ${jsonScript('__PALETTE_ROLES', SURFACE_ROLES)}
+    ${jsonScript('__PALETTE_TOKENS', paletteTokens)}
+    ${jsonScript('__PALETTE_SAMPLE', PALETTE_SAMPLE)}
+    ${PAGE_DATA_SCRIPT}
     <script src="/js/palette-editor.js"></script>`;
 
   // Inject the live token CSS so swatches/previews are exact even while
@@ -421,7 +419,7 @@ function renderConfigEditorPage({ env, user, url, path, title, intro, schema, co
       <input type="hidden" name="config" id="config-json" value="${escapeAttr(JSON.stringify(config))}">
       <div class="form-actions"><button class="btn" type="submit">Save</button></div>
     </form>
-    <script>window.__SCHEMA = ${forScript(schema)}; window.__CONFIG = ${forScript(config)};</script>
+    ${jsonScript('__SCHEMA', schema)}${jsonScript('__CONFIG', config)}${PAGE_DATA_SCRIPT}
     <script src="/js/config-editor.js"></script>`;
   // MEDIA_PICKER_HEAD: config-editor marks media-type fields with data-media,
   // which window.MEDIA turns into URL + Browse combos.
@@ -619,6 +617,9 @@ async function uploadFont(request, env, user) {
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
+// Settings only an admin may change: where reset links point, and which other
+// sites the page may frame.
+const ADMIN_ONLY_SETTINGS = new Set(['site_url', 'embed_hosts']);
 const TEXT_SETTINGS = [
   ['org_name', 'Organisation name', 'text', 'Shown in the header, footer, admin and page titles.'],
   ['org_tagline', 'Tagline', 'text', 'Short line shown on the home page and in the footer.'],
@@ -627,7 +628,7 @@ const TEXT_SETTINGS = [
   ['logo_url', 'Logo / favicon image', 'media', 'Shown in the site header, the admin, and as the browser tab icon. Defaults to the bundled icon. A square SVG or PNG works best.'],
   ['seo_title_template', 'SEO title template', 'text', 'Optional — how page titles are composed, e.g. "%s — My Site" or "%s | My Site".'],
   ['seo_description', 'Default SEO description', 'textarea', 'Used when a page has no description of its own.'],
-  ['og_image_url', 'Default share image URL', 'media', 'Open Graph image used when a page has no share image.'],
+  ['og_image_url', 'Default share image URL', 'media', 'Open Graph image used when a page has no share image.'],  ['embed_hosts', 'Sites the Embed block may show', 'textarea', 'One site name per line, such as www.youtube.com. Only these sites can appear in an "Embed / Code" block, and only as a frame: pasted scripts never run. Each one sees the IP address of anybody who opens a page that embeds it. Only an admin can change this list.'],
 ];
 // Select settings: [key, label, options([value,label]), hint, group, default].
 const SELECT_SETTINGS = [
@@ -658,6 +659,9 @@ export async function handleSettings(request, env, url, user) {
     const siteUrl = normaliseSiteUrl(form.get('site_url'));
     const siteUrlProblem = isAdmin ? siteUrlError(siteUrl) : null;
     if (siteUrlProblem) return redirect(backWith('/admin/settings', 'err', `Nothing was saved. ${siteUrlProblem}`));
+    const embedHosts = String(form.get('embed_hosts') ?? '');
+    const embedProblem = isAdmin ? embedHostsError(embedHosts) : null;
+    if (embedProblem) return redirect(backWith('/admin/settings', 'err', `Nothing was saved. ${embedProblem}`));
     const emailFrom = String(form.get('email_from') ?? '').trim();
     if (emailFrom && (/[\r\n]/.test(emailFrom) || !/@/.test(emailFrom))) {
       return redirect(backWith('/admin/settings', 'err', 'Nothing was saved. The From address needs to be one address, such as My Site <hello@example.com>.'));
@@ -667,6 +671,11 @@ export async function handleSettings(request, env, url, user) {
       // admin changes it. For anybody else the stored value stays as it is.
       if (key === 'site_url') {
         if (isAdmin) await setSiteSetting(DB, key, siteUrl);
+        continue;
+      }
+      // The embed list widens what the site will frame, so it is the admin's too.
+      if (key === 'embed_hosts') {
+        if (isAdmin) await setSiteSetting(DB, key, (parseEmbedHosts(embedHosts) ?? []).join('\n'));
         continue;
       }
       await setSiteSetting(DB, key, String(form.get(key) ?? '').trim());
@@ -690,8 +699,8 @@ export async function handleSettings(request, env, url, user) {
     <div class="field">
       <label for="set-${key}">${escapeHtml(label)}</label>
       ${kind === 'textarea'
-        ? `<textarea id="set-${key}" name="${key}" rows="3">${escapeHtml(settings[key] || '')}</textarea>`
-        : `<input type="text" id="set-${key}" name="${key}" value="${escapeAttr(settings[key] || '')}"${kind === 'media' ? ' data-media' : ''}${key === 'site_url' && !roleAtLeast(user, 'admin') ? ' readonly' : ''}>`}
+        ? `<textarea id="set-${key}" name="${key}" rows="3"${ADMIN_ONLY_SETTINGS.has(key) && !roleAtLeast(user, 'admin') ? ' readonly' : ''}>${escapeHtml(key === 'embed_hosts' ? (parseEmbedHosts(settings[key]) ?? DEFAULT_EMBED_HOSTS).join('\n') : (settings[key] || ''))}</textarea>`
+        : `<input type="text" id="set-${key}" name="${key}" value="${escapeAttr(settings[key] || '')}"${kind === 'media' ? ' data-media' : ''}${ADMIN_ONLY_SETTINGS.has(key) && !roleAtLeast(user, 'admin') ? ' readonly' : ''}>`}
       <p class="hint">${escapeHtml(hint)}</p>
     </div>`).join('');
 

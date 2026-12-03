@@ -63,7 +63,7 @@ export function paginationControls(url, { page, pageSize, total }) {
       ${page < pages ? link(page + 1, '›') : ''}
     </div>
     <label class="page-size">Per page
-      <select onchange="location=this.value">${sizeOptions}</select>
+      <select data-nav-select>${sizeOptions}</select>
     </label>
   </div>`;
 }

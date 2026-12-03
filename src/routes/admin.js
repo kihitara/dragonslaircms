@@ -4,7 +4,7 @@
 import {
   getSession, createSession, destroySession, clearSessionCookie,
   verifyPassword, hashPassword, clientIp, isLockedOut, recordLoginFailure, clearLoginFailures,
-  generateResetToken, burnTime, passwordError, destroyUserSessionsStmt, roleAtLeast,
+  generateResetToken, burnTime, passwordError, destroyUserSessionsStmt, roleAtLeast, sha256Hex,
 } from '../auth.js';
 import { getUserByEmail, touchLastLogin, getDashboardStats, logActivity, getBranding } from '../db.js';
 import { getPageSize, currentPage, paginationControls } from '../pagination.js';
@@ -155,7 +155,7 @@ async function handleSetup(request, env, branding) {
     console.error('[setup] Could not create the first admin:', err?.message || err);
     return html(adminSetupPage({ error: 'Could not create that account. Please try again.', name, email, branding }), { status: 500 });
   }
-  await logActivity(DB, { id: userId, name }, 'created', 'first admin account', email);
+  await logActivity(DB, { id: userId, name }, 'created', 'first admin account', name);
   const { cookieHeader } = await createSession(DB, userId, env.ADMIN_SESSION_SECRET);
   return redirect('/admin', { 'Set-Cookie': cookieHeader });
 }
@@ -195,7 +195,7 @@ async function handleLogin(request, env, branding, showForgot) {
   await clearLoginFailures(DB, ip);
   await touchLastLogin(DB, user.id);
   const { cookieHeader } = await createSession(DB, user.id, env.ADMIN_SESSION_SECRET);
-  await logActivity(DB, { id: user.id, name: user.name }, 'logged in', 'session', user.email);
+  await logActivity(DB, { id: user.id, name: user.name }, 'logged in', 'session');
   return redirect('/admin', { 'Set-Cookie': cookieHeader });
 }
 
@@ -211,15 +211,15 @@ async function handleForgot(request, env, branding) {
     // The link is built from the configured site URL only, never from the
     // request's host, so with no site URL there is nothing safe to send.
     if (user && user.active && env.SITE_URL) {
-      const { token, expires } = generateResetToken();
+      const { token, tokenHash, expires } = await generateResetToken();
       await DB.prepare('UPDATE users SET reset_token = ?, reset_expires = ? WHERE id = ?')
-        .bind(token, expires, user.id).run();
+        .bind(tokenHash, expires, user.id).run();
       await sendTemplatedEmail(env, 'reset_password', user.email, {
         site_name: await getSiteName(env),
         name: user.name,
         link: `${env.SITE_URL}/admin/reset?token=${token}`,
       });
-      await logActivity(DB, { id: user.id, name: user.name }, 'requested a password reset', 'session', user.email);
+      await logActivity(DB, { id: user.id, name: user.name }, 'requested a password reset', 'session');
     }
   }
   return html(adminForgotPage({ sent: true, branding }));
@@ -228,7 +228,8 @@ async function handleForgot(request, env, branding) {
 // Look up a reset token and confirm it's unexpired.
 async function userByResetToken(DB, token) {
   if (!token) return null;
-  const user = await DB.prepare('SELECT * FROM users WHERE reset_token = ?').bind(token).first();
+  // D1 holds only the token's hash.
+  const user = await DB.prepare('SELECT * FROM users WHERE reset_token = ?').bind(await sha256Hex(token)).first();
   if (!user || !user.active) return null;
   if (!user.reset_expires || new Date(user.reset_expires) < new Date()) return null;
   return user;
@@ -261,7 +262,7 @@ async function handleReset(request, env, branding) {
     DB.prepare('UPDATE users SET password_hash = ?, reset_token = NULL, reset_expires = NULL WHERE id = ?').bind(hash, user.id),
     destroyUserSessionsStmt(DB, user.id),
   ]);
-  await logActivity(DB, { id: user.id, name: user.name }, 'reset password', 'session', user.email);
+  await logActivity(DB, { id: user.id, name: user.name }, 'reset password', 'session');
   return redirect('/admin/login?reset=1');
 }
 

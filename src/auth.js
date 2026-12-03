@@ -138,22 +138,41 @@ function clearCookie(cookieName) {
   return `${cookieName}=; Path=/; HttpOnly; SameSite=Lax; Secure; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
 }
 
+// --- Hashing what D1 stores ---
+// A session id, a password-reset token and an email-confirmation token are
+// each as good as a password while they last, so D1 holds only their SHA-256.
+// The cookie or the emailed link carries the value itself; a copy of the
+// database is not a copy of anybody's session or link. No salt and no
+// stretching: these are 32 random bytes with no dictionary behind them, so the
+// hash is there only so the stored form is not the usable one.
+
+export async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(value)));
+  return hex(new Uint8Array(digest));
+}
+
+const newSecretValue = () => hex(crypto.getRandomValues(new Uint8Array(32)));
+
 // --- CMS user sessions ---
+// The object getSession() returns carries `sessionId`: the stored id, which is
+// the hash. destroySession() and the "every session but this one" statements
+// take that, so they never need the cookie's value.
 
 const ADMIN_COOKIE = 'dlc_session';
 
 export async function createSession(DB, userId, secret) {
-  const sessionId = crypto.randomUUID();
+  const sessionId = newSecretValue();
   const expires = new Date(Date.now() + SESSION_TTL_DAYS * 86400 * 1000);
   const sigHex = await signSessionId(sessionId, secret);
   await DB.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)')
-    .bind(sessionId, userId, expires.toISOString()).run();
+    .bind(await sha256Hex(sessionId), userId, expires.toISOString()).run();
   return { cookieHeader: cookieHeaderFor(ADMIN_COOKIE, sessionId, sigHex, expires) };
 }
 
 export async function getSession(request, DB, secret) {
-  const sessionId = await verifySessionCookie(request, ADMIN_COOKIE, secret);
-  if (!sessionId) return null;
+  const cookieId = await verifySessionCookie(request, ADMIN_COOKIE, secret); // signature checked before D1
+  if (!cookieId) return null;
+  const sessionId = await sha256Hex(cookieId);
   const row = await DB.prepare(
     `SELECT s.user_id, s.expires_at, u.email, u.name, u.role, u.active, u.last_login
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`
@@ -184,17 +203,18 @@ export function clearSessionCookie() {
 const READER_COOKIE = 'dlc_reader';
 
 export async function createReaderSession(DB, readerId, secret) {
-  const sessionId = crypto.randomUUID();
+  const sessionId = newSecretValue();
   const expires = new Date(Date.now() + SESSION_TTL_DAYS * 86400 * 1000);
   const sigHex = await signSessionId(sessionId, secret);
   await DB.prepare('INSERT INTO reader_sessions (id, reader_account_id, expires_at) VALUES (?, ?, ?)')
-    .bind(sessionId, readerId, expires.toISOString()).run();
+    .bind(await sha256Hex(sessionId), readerId, expires.toISOString()).run();
   return { cookieHeader: cookieHeaderFor(READER_COOKIE, sessionId, sigHex, expires) };
 }
 
 export async function getReaderSession(request, DB, secret) {
-  const sessionId = await verifySessionCookie(request, READER_COOKIE, secret);
-  if (!sessionId) return null;
+  const cookieId = await verifySessionCookie(request, READER_COOKIE, secret); // signature checked before D1
+  if (!cookieId) return null;
+  const sessionId = await sha256Hex(cookieId);
   const row = await DB.prepare(
     `SELECT s.reader_account_id, s.expires_at, r.username, r.email, r.status, r.email_verified
      FROM reader_sessions s JOIN reader_accounts r ON r.id = s.reader_account_id WHERE s.id = ?`
@@ -261,19 +281,20 @@ export async function clearLoginFailures(DB, ip) {
 
 // --- Email verification tokens (reader self-registration) ---
 
-export function generateVerificationToken() {
-  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+// `token` goes in the email; `tokenHash` is what D1 stores and is looked up by.
+export async function generateVerificationToken() {
+  const token = newSecretValue();
   const expires = new Date(Date.now() + 24 * 3600 * 1000).toISOString(); // 24h
-  return { token, expires };
+  return { token, tokenHash: await sha256Hex(token), expires };
 }
 
 // --- Password-reset tokens (forgot-password, admin + reader) ---
 // Single-use, short-lived (1 hour). 256 bits of entropy → not guessable.
 
-export function generateResetToken() {
-  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+export async function generateResetToken() {
+  const token = newSecretValue();
   const expires = new Date(Date.now() + 3600 * 1000).toISOString(); // 1h
-  return { token, expires };
+  return { token, tokenHash: await sha256Hex(token), expires };
 }
 
 // --- Roles (ascending privilege) ---

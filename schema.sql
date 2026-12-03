@@ -396,3 +396,27 @@ CREATE TABLE IF NOT EXISTS activity_log (
   created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(id DESC);
+
+-- ── Data fixes ───────────────────────────────────────────────────────────────
+-- Run on every deploy with the rest of this file, so every install gets them.
+-- Each one is idempotent: once applied, running it again changes nothing.
+-- They fold into the baseline when migrations replace this file.
+--
+-- No email addresses in the account logs: the privacy text says the account log
+-- never holds one. The code stopped writing them; these blank what was written
+-- before. Reader rows keep their action and lose the address. Staff rows keep
+-- the name: "Name (address)" becomes "Name", and a bare address goes.
+UPDATE reader_activity_log SET detail = NULL
+  WHERE action IN ('registered', 'verified email') AND detail LIKE '%@%';
+UPDATE activity_log SET entity_label = trim(substr(entity_label, 1, instr(entity_label, ' (') - 1))
+  WHERE entity_type = 'user' AND entity_label LIKE '% (%@%)';
+UPDATE activity_log SET entity_label = user_name
+  WHERE entity_type = 'first admin account' AND entity_label LIKE '%@%';
+UPDATE activity_log SET entity_label = NULL
+  WHERE entity_type IN ('session', 'user') AND entity_label LIKE '%@%';
+
+-- Sessions from before session ids were stored as hashes. Their ids are the
+-- old 36-character UUIDs, which a hashed lookup can never match, so they are
+-- dead rows holding a usable-looking value.
+DELETE FROM sessions WHERE length(id) = 36;
+DELETE FROM reader_sessions WHERE length(id) = 36;

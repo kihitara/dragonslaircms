@@ -272,21 +272,7 @@ ${EXPORT_HEAD}
 
 // Converts the local datetime picker to an ISO-UTC value on Schedule, and shows
 // any stored ISO schedule time in the viewer's own timezone.
-const SCHEDULE_SCRIPT = `<script>
-(function () {
-  document.addEventListener('click', function (e) {
-    var b = e.target.closest && e.target.closest('[data-schedule-btn]');
-    if (!b) return;
-    var local = document.getElementById('scheduled_at_local');
-    var hidden = document.getElementById('scheduled_for');
-    if (local && hidden) hidden.value = local.value ? new Date(local.value).toISOString() : '';
-  });
-  document.querySelectorAll('[data-localtime]').forEach(function (el) {
-    var iso = el.getAttribute('data-localtime'); if (!iso) return;
-    var d = new Date(iso); if (!isNaN(d)) el.textContent = d.toLocaleString();
-  });
-})();
-</script>`;
+const SCHEDULE_SCRIPT = `<script src="/js/admin-schedule.js" defer></script>`;
 
 function statusPill(status) {
   const s = status || 'draft';

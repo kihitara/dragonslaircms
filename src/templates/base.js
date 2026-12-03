@@ -13,6 +13,18 @@ export function escapeAttr(str) {
   return escapeHtml(str);
 }
 
+// Data for a page's script, as a JSON block the browser never runs, so the
+// Content Security Policy can forbid inline script. public/js/page-data.js
+// copies it to window[name] before the editor that reads it loads. <, >, &,
+// U+2028 and U+2029 are escaped, so nothing in the data can close the block.
+export function jsonScript(name, value) {
+  const json = JSON.stringify(value ?? null)
+    .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  return `<script type="application/json" data-global="${escapeAttr(name)}">${json}</script>`;
+}
+export const PAGE_DATA_SCRIPT = '<script src="/js/page-data.js"></script>';
+
 // A link target typed by staff (navigation, footer, buttons, link lists) is
 // only ever http(s), mailto, tel, a path on this site or a #fragment. Anything
 // else, such as javascript:, becomes '#'. Checked on save as well, but checked
@@ -50,7 +62,7 @@ export function formatDate(iso) {
 }
 
 // Set data-theme before first paint so a saved choice doesn't flash.
-const THEME_BOOT = `<script>try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>`;
+const THEME_BOOT = `<script src="/js/theme-boot.js"></script>`;
 
 function headHtml({ title, description, canonical, shareImage, favicon = '/icons/icon.svg', extraHead = '' }) {
   return `<meta charset="utf-8">

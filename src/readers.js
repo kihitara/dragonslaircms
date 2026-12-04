@@ -32,6 +32,7 @@ export async function deleteReaderAccount(DB, readerId) {
     DB.prepare('DELETE FROM reader_sessions WHERE reader_account_id = ?').bind(readerId),
     DB.prepare('DELETE FROM blog_subscriptions WHERE reader_account_id = ?').bind(readerId),
     DB.prepare('DELETE FROM notification_preferences WHERE reader_account_id = ?').bind(readerId),
+    DB.prepare('DELETE FROM reader_prefs WHERE reader_account_id = ?').bind(readerId),
     DB.prepare('DELETE FROM reader_activity_log WHERE reader_account_id = ?').bind(readerId),
     DB.prepare('DELETE FROM reader_accounts WHERE id = ?').bind(readerId),
   ]);
@@ -48,13 +49,14 @@ function bodyText(row) {
 }
 
 // Everything the site holds about a reader, as one object: the account, the
-// blog subscription, email preferences, every comment and reply with the
+// blog subscription, email and other preferences, every comment and reply with the
 // article it is on, and the account's own log. `origin` builds article links.
 export async function readerExport(DB, readerId, { origin, prefs }) {
   const account = await DB.prepare(
     'SELECT username, email, status, email_verified, created_at, last_login FROM reader_accounts WHERE id = ?'
   ).bind(readerId).first();
   const sub = await DB.prepare('SELECT created_at FROM blog_subscriptions WHERE reader_account_id = ?').bind(readerId).first();
+  const rp = await DB.prepare('SELECT legal_seen FROM reader_prefs WHERE reader_account_id = ?').bind(readerId).first();
   const { results: comments = [] } = await DB.prepare(
     `SELECT c.id, c.body, c.body_format, c.status, c.created_at, c.edited_at, a.title AS article_title, a.slug AS article_slug
      FROM comments c JOIN articles a ON a.id = c.article_id
@@ -82,6 +84,8 @@ export async function readerExport(DB, readerId, { origin, prefs }) {
     },
     blog_subscription: { subscribed: !!sub, since: sub?.created_at ?? null },
     email_preferences: prefs,
+    // The date of the Terms and Privacy Policy last seen or agreed to.
+    preferences: { legal_seen: rp?.legal_seen ?? null },
     comments: comments.map((c) => ({
       id: c.id, article: article(c), status: c.status, created_at: c.created_at, edited_at: c.edited_at,
       text: bodyText(c), ...(c.body_format === 'html' ? { html: c.body } : {}),

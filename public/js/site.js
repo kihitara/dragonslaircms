@@ -127,3 +127,25 @@
     if (form && !window.confirm(form.getAttribute('data-confirm-submit'))) e.preventDefault();
   });
 })();
+
+// The Terms and Privacy notice (src/legal.js): Dismiss is a plain form that
+// works without script. With script it is sent in the background and the
+// notice is hidden without a reload; if sending fails, the form submits
+// normally instead.
+(function () {
+  document.addEventListener('submit', function (e) {
+    var form = e.target.closest('form[data-legal-dismiss]');
+    if (!form || !window.fetch) return;
+    e.preventDefault();
+    fetch(form.action, {
+      method: 'POST',
+      body: new FormData(form),
+      headers: { 'X-Requested-With': 'fetch' },
+      credentials: 'same-origin',
+    }).then(function (res) {
+      if (!res.ok) throw new Error('not saved');
+      var box = form.parentNode;
+      (box && box.classList.contains('container') ? box : form).remove();
+    }).catch(function () { form.submit(); });
+  });
+})();

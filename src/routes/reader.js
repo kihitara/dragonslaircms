@@ -17,6 +17,7 @@ import { sanitizeCommentHtml, commentToText } from '../sanitize.js';
 import { deleteReaderAccount, readerDeletionCounts, readerExport, readerExportCsv } from '../readers.js';
 import { logActivity } from '../db.js';
 import { publicOrigin } from '../site-url.js';
+import { LEGAL_UPDATED, legalSignupLineHtml, legalSettingsLineHtml, legalSeenStmt, safeNextPath } from '../legal.js';
 
 const CSS_LINK = '<link rel="stylesheet" href="/css/community.css">';
 // Reduced rich-text editor assets (used on the edit-comment screen).
@@ -94,6 +95,8 @@ export async function handleReader(request, env, url) {
       return exportData(request, env, url, path.endsWith('.csv') ? 'csv' : 'json');
     case '/reader/settings/delete':
       return deleteAccount(request, env, url);
+    case '/reader/legal/seen':
+      return dismissLegalNotice(request, env);
     case '/reader/deleted':
       return readerPage(request, env, url, {
         title: 'Account deleted',
@@ -147,6 +150,7 @@ function registerFormHtml({ error = '', username = '', email = '', hint = '' } =
         <input type="password" id="password" name="password" required minlength="12" maxlength="256" autocomplete="new-password">
         <p class="hint">At least 12 characters.</p></div>
       <button class="btn" type="submit">Register</button>
+      ${legalSignupLineHtml()}
       <p class="small muted" style="margin-top:1rem">Already have an account? <a href="/reader/login">Log in</a></p>
     </form>`;
 }
@@ -213,6 +217,7 @@ async function register(request, env, url) {
        VALUES (?, ?, ?, 'pending', 0, ?, ?)`
     ).bind(username, email, passwordHash, tokenHash, expires).run();
     await logReaderActivity(DB, inserted.meta?.last_row_id, 'registered');
+    await recordAgreedLegal(DB, inserted.meta?.last_row_id);
     await sendTemplatedEmail(env, 'verify_email', email, {
       site_name: siteName,
       username,
@@ -237,6 +242,7 @@ async function register(request, env, url) {
      VALUES (?, ?, ?, 'pending', 1, NULL, NULL)`
   ).bind(username, email, passwordHash).run();
   await logReaderActivity(DB, inserted.meta?.last_row_id, 'registered');
+  await recordAgreedLegal(DB, inserted.meta?.last_row_id);
   await notifyAdmins(env, 'notify_new_registration', 'admin_new_registration', {
     site_name: siteName,
     username,
@@ -245,6 +251,14 @@ async function register(request, env, url) {
     link: `${siteUrl}/admin/readers`,
   });
   return redirect('/reader/register?success=1');
+}
+
+// Signing up agreed to the Terms and Privacy Policy as they stand, so a new
+// account starts with today's date and sees no notice until the text changes.
+// Best-effort: if it fails, the reader just sees the notice once.
+async function recordAgreedLegal(DB, readerId) {
+  if (!readerId || !LEGAL_UPDATED) return;
+  try { await legalSeenStmt(DB, readerId).run(); } catch { /* the notice shows once instead */ }
 }
 
 // ── Email verification ───────────────────────────────────────────────────────
@@ -678,7 +692,8 @@ async function settings(request, env, url) {
 
       <hr>
       <h2 id="your-data">Your data</h2>
-      <p>Download a copy of everything this site holds about your account: your details, your blog subscription and email settings, every comment and reply you have left, and your account's log.</p>
+      ${legalSettingsLineHtml(await getSiteName(env))}
+      <p>Download a copy of everything this site holds about your account: your details, your blog subscription, email settings and other preferences, every comment and reply you have left, and your account's log.</p>
       <p><a class="btn btn-secondary btn-small" href="/reader/settings/export.json" download>Download everything (JSON)</a>
         <a class="btn btn-secondary btn-small" href="/reader/settings/export.csv" download>Download your comments (CSV)</a></p>
 
@@ -839,6 +854,21 @@ async function deleteOwnReply(request, env, replyId) {
     .bind(replyId, reader.id).run();
   if (reply) await logReaderActivity(DB, reader.id, 'deleted reply', reply.title);
   return redirect('/reader/dashboard?deleted=1');
+}
+
+// ── The Terms and Privacy notice ─────────────────────────────────────────────
+
+// POST /reader/legal/seen: Dismiss on the notice (src/legal.js). Stores the
+// current date and goes back to the page it was pressed on. site.js sends it in
+// the background with an X-Requested-With header, and then gets a bare 204.
+async function dismissLegalNotice(request, env) {
+  if (request.method !== 'POST') return redirect('/');
+  const form = await request.formData();
+  const next = safeNextPath(form.get('next'));
+  const reader = await getReaderSession(request, env.DB, env.READER_SESSION_SECRET);
+  if (reader && LEGAL_UPDATED) await legalSeenStmt(env.DB, reader.id).run();
+  if (request.headers.get('X-Requested-With') === 'fetch') return new Response(null, { status: 204 });
+  return redirect(next);
 }
 
 // ── Your data and deleting your account ──────────────────────────────────────

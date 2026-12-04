@@ -1,5 +1,7 @@
 // Base HTML shells for the public site and the admin, plus shared helpers.
 
+import { legalFooterLinksHtml, legalNoticeHtml } from '../legal.js';
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -151,13 +153,13 @@ ${headHtml({ title: fullTitle, description, canonical, shareImage, favicon: logo
   </div>
 </header>
 <main>
-${content}
+${reader?.legalNotice ? legalNoticeHtml(reader.legalNotice.next) : ''}${content}
 </main>
 <footer class="site-footer">
   <div class="container">
     ${footerCols ? `<div class="footer-cols">${footerCols}</div>` : ''}
     <div class="footer-meta">
-      <span>© ${new Date().getFullYear()} ${escapeHtml(siteTitle)}</span>
+      <span>© ${new Date().getFullYear()} ${escapeHtml(siteTitle)}${legalFooterLinksHtml() ? ` · ${legalFooterLinksHtml()}` : ''}</span>
       <span>${escapeHtml(footer?.note || siteSettings.org_tagline || '')}</span>
     </div>
   </div>

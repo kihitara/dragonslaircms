@@ -4,6 +4,7 @@
 
 import { getSiteSettings, getSiteConfig } from './db.js';
 import { getReaderSession } from './auth.js';
+import { LEGAL_UPDATED, readLegalSeen, needsLegalNotice } from './legal.js';
 
 export async function loadChrome(env, url, request = null) {
   const settings = await getSiteSettings(env.DB);
@@ -18,6 +19,12 @@ export async function loadChrome(env, url, request = null) {
   let reader = null;
   if (request) {
     try { reader = await getReaderSession(request, env.DB, env.READER_SESSION_SECRET); } catch { /* header login is decorative */ }
+  }
+  // A reader who hasn't seen the current Terms and Privacy Policy gets a notice
+  // at the top of the page (src/legal.js). If the date can't be read, no notice.
+  if (reader && LEGAL_UPDATED) {
+    const { ok, seen } = await readLegalSeen(env.DB, reader.id);
+    if (ok && needsLegalNotice(seen)) reader.legalNotice = { next: url.pathname + url.search };
   }
   return { settings, navItems, footer, reader };
 }

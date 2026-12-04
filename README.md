@@ -128,6 +128,10 @@ Outgoing email uses the Cloudflare `send_email` binding (`EMAIL` in `wrangler.js
 
 Either way, nothing crashes if a send fails — email errors are logged and swallowed. All email copy is editable under **Admin → Email templates**.
 
+## Terms and privacy pages
+
+This template ships with no Terms of Use or Privacy Policy: `src/legal.generated.js` holds no text and sets `LEGAL_UPDATED` to `null`, so there are no `/terms` or `/privacy` pages, no links to them, and no notice. To add your own, set `LEGAL_UPDATED` to the date as `YYYY-MM-DD` and put each page's HTML, with `{{site}}` where the site's name goes, in `TERMS` and `PRIVACY`. The pages, the footer links, a line on the sign-up form and in a reader's Settings, and a one-time notice to existing readers then appear on their own.
+
 ## Optional: emoticons
 
 The editor's emoticon picker starts empty. Sample dragon emoticons live in `assets/emoticons/`; upload your own (or these) via **Admin → Emoticons**.
@@ -142,6 +146,9 @@ src/index.js            Worker entry — route pipeline, /theme.css, env resolve
 src/maintenance.js      Scheduled job: publish scheduled articles, delete what isn't kept
 src/csp.js              Security headers, the Content Security Policy, /csp-report
 src/readers.js          Reader teardown (every delete), the reader data export
+src/legal.js            Terms and Privacy links, sign-up and Settings lines, the reader notice
+src/legal.generated.js  Your Terms and Privacy text, if any (empty as shipped)
+src/routes/legal.js     /terms and /privacy
 src/routes/admin.js     Admin auth gate, first-run setup, section dispatcher
 src/routes/admin-*.js   One module per admin section
 src/routes/public-*.js  Public renderers (pages, articles, people)

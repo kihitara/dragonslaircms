@@ -274,6 +274,7 @@ main { flex: 1; }
 .site-footer ul { list-style: none; margin: 0; padding: 0; }
 .site-footer li { margin: 0.3rem 0; }
 .site-footer .footer-meta { margin-top: 2rem; padding-top: 1.2rem; border-top: 1px solid var(--c-hairline, var(--color-surface-dark)); display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; }
+.site-footer .footer-legal { white-space: nowrap; }
 
 /* ── Buttons & badges ───────────────────────────────────────────────────── */
 
@@ -430,6 +431,22 @@ input[type="file"]:hover::file-selector-button { background: var(--color-brand-s
 .notice.notice-green { background: var(--color-accent-soft); color: var(--color-accent-dark); border-color: var(--color-accent-light); }
 .notice.notice-error { background: #FDEBEA; color: #99271C; border-color: #E5A9A2; }
 [data-theme="dark"] .notice.notice-error { background: #3A1D1A; color: #F2B8B1; border-color: #6E322B; }
+
+/* The Terms and Privacy notice (src/legal.js): one line above the page, with
+   Dismiss at the end; on a narrow screen the button wraps under the text. It
+   uses the card colours and body text rather than the tinted .notice, so text,
+   links and button all stay above 7:1 in light and dark. */
+.legal-notice {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.6rem 1rem; margin: 1.2rem 0;
+  background: var(--c-panel, var(--color-surface));
+  color: var(--c-text, var(--color-ink));
+  border: 1px solid var(--c-panel-border, var(--color-surface-dark));
+  border-left: 4px solid var(--c-link, var(--color-brand));
+}
+.legal-notice a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.legal-notice .btn { color: var(--c-text, var(--color-ink)); border-color: currentColor; background: transparent; }
+.legal-signup { margin-top: 1rem; }
 
 /* ── Comments ───────────────────────────────────────────────────────────── */
 

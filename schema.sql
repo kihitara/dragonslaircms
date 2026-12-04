@@ -272,6 +272,17 @@ CREATE TABLE IF NOT EXISTS blog_subscriptions (
   created_at        TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- ── Reader preferences ──────────────────────────────────────────────────────
+-- One row per reader, for settings that aren't email choices. legal_seen is the
+-- date (YYYY-MM-DD) of the Terms and Privacy Policy the reader last saw or
+-- agreed to; a reader with none, or an older one, gets a notice (src/legal.js).
+
+CREATE TABLE IF NOT EXISTS reader_prefs (
+  reader_account_id INTEGER PRIMARY KEY REFERENCES reader_accounts(id) ON DELETE CASCADE,
+  legal_seen        TEXT,
+  updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- ── Corrections (articles and pages) ────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS corrections (

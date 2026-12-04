@@ -44,7 +44,7 @@ export async function previewPage(request, env, url) {
     env,
     title: String(form.get('meta_title') || '').trim() || (live.title === 'Untitled' ? '' : live.title),
     description: String(form.get('meta_description') || '').trim(),
-    nav: navItems, footer, siteSettings: settings, reader,
+    nav: navItems, footer, siteSettings: settings, reader: reader && { ...reader, legalNotice: null }, // admin preview: no Terms notice
     bodyClass: live.full_width ? 'page-full-width' : '',
     content,
     extraHead: `<link rel="stylesheet" href="/css/blocks.css">${NOINDEX}`,
@@ -95,7 +95,7 @@ export async function previewArticle(request, env, url) {
     title: view.meta_title || view.title,
     description: view.meta_description || view.subheading || '',
     shareImage: view.share_image || view.cover || '',
-    nav: navItems, footer, siteSettings: settings, reader,
+    nav: navItems, footer, siteSettings: settings, reader: reader && { ...reader, legalNotice: null }, // admin preview: no Terms notice
     content,
     extraHead: `<link rel="stylesheet" href="/css/article.css">${galleryHead}${NOINDEX}`,
   }));

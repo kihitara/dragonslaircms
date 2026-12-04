@@ -1,6 +1,6 @@
 // Discovery routes — how feed readers and search engines find the site:
 //   GET /feed.xml (and /rss.xml)  RSS 2.0 of the latest published articles
-//   GET /sitemap.xml              pages + articles + tag listings
+//   GET /sitemap.xml              pages + articles + tag listings (+ /terms, /privacy)
 //   GET /robots.txt               allow all, point at the sitemap
 // Registered in index.js before the page catch-all. Read-only, cached briefly.
 
@@ -8,6 +8,7 @@ import { listPublishedArticles, loadLookups } from './public-articles.js';
 import { articlePath } from '../community.js';
 import { getSiteSettings } from '../db.js';
 import { publicOrigin } from '../site-url.js';
+import { LEGAL_UPDATED } from '../legal.js';
 
 const FEED_ITEMS = 20;
 
@@ -140,6 +141,9 @@ async function sitemap(env, url) {
       add('/' + p.slug, p.updated_at);
     }
   } catch { /* pages table absent → skip */ }
+
+  // The Terms of Use and Privacy Policy, when this copy has them.
+  if (LEGAL_UPDATED) { add('/terms', LEGAL_UPDATED); add('/privacy', LEGAL_UPDATED); }
 
   // Published articles.
   const views = await listPublishedArticles(env, 0);

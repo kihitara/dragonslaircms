@@ -12,6 +12,7 @@ import { handlePublicArticles } from './routes/public-articles.js';
 import { runMaintenance } from './maintenance.js';
 import { handlePublicPeople } from './routes/public-people.js';
 import { handlePublicPage } from './routes/public-pages.js';
+import { handleLegal } from './routes/legal.js';
 import { handleSearch } from './routes/search.js';
 import { defaultTokens, tokensToCss, surfacesToCss, fontFacesToCss } from './tokens.js';
 import { getThemeTokens, getSiteConfig, getSiteSettings } from './db.js';
@@ -72,7 +73,7 @@ async function route(request, env, url, state = {}) {
       return await handleAdmin(request, renv, url);
     }
 
-    const candidates = [handleDiscovery, handleApi, handleReader, handleMediaFile, handleSearch, handlePublicArticles, handlePublicPeople, handlePublicPage];
+    const candidates = [handleDiscovery, handleApi, handleReader, handleMediaFile, handleSearch, handlePublicArticles, handlePublicPeople, handleLegal, handlePublicPage];
     for (const handler of candidates) {
       const res = await handler(request, renv, url);
       if (res) return res;
